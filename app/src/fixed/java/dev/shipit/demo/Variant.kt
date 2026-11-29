@@ -9,7 +9,7 @@ object Variant {
 
 object SettingsLoader {
 
-    // The lock wait moves to an IO thread; main keeps drawing.
+    // The lock wait moves to an IO thread, so main keeps drawing.
     suspend fun load(repository: SettingsRepository): String {
         return withContext(Dispatchers.IO) {
             repository.read()
