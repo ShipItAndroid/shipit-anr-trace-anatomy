@@ -2,7 +2,7 @@
   "packageBase": "dev.shipit.anrtraceanatomy",
   "summary": "ANR Lab: a background thread holds a lock while it does a slow 15-second sync. In the broken flavor, tapping Open settings reads the same lock from a coroutine launched on the main thread. The main thread blocks, the next input event goes unanswered for more than 5 seconds, and the system raises a real input-dispatch ANR. After the app is closed, the app reads its own ANR trace back through ApplicationExitInfo.getTraceInputStream() and shows the \"main\" and \"settings-sync\" thread stacks, so the trace can be walked from main to the lock holder to the blocking call. The fixed flavor moves the read to Dispatchers.IO and stays responsive.",
   "breakDescription": "Broken flavor: SettingsLoader.load() is a suspend function with no dispatcher switch. It is called from rememberCoroutineScope().launch, which runs on the main thread. It calls SettingsRepository.read(), which waits on a synchronized lock that the \"settings-sync\" thread holds while it sleeps through 15 one-second steps (Thread.sleep stands in for slow disk or network I/O). The on-screen main-thread heartbeat freezes. An input event sent during the freeze goes unanswered for more than 5 seconds, which is the documented input-dispatch ANR threshold, so the system shows its real \"isn't responding\" dialog. The main thread's stack in the trace should end in SettingsRepository.read, waiting for a lock held by the settings-sync thread, whose stack ends in Thread.sleep inside SettingsRepository.sync. CHECK the exact ART wording of the thread state and lock line against the captured trace.",
-  "fixDescription": "Fixed flavor: SettingsLoader.load() wraps the read in withContext(Dispatchers.IO), so the lock wait happens on an IO worker thread. The main thread keeps drawing (the heartbeat keeps counting), input events are answered, no ANR is raised, and the status changes from \"Loading settings…\" to \"Loaded … lines\" when the sync releases the lock. The ANR page on developer.android.com also suggests replacing primitive locks with coroutine Mutex.withLock. The README mentions this, but the demo does not implement it.",
+  "fixDescription": "Fixed flavor: SettingsLoader.load() wraps the read in withContext(Dispatchers.IO), so the lock wait happens on an IO worker thread. The main thread keeps drawing (the heartbeat keeps counting), input events are answered, no ANR is raised, and the status changes from \"Loading settings\u2026\" to \"Loaded \u2026 lines\" when the sync releases the lock. The ANR page on developer.android.com also suggests replacing primitive locks with coroutine Mutex.withLock. The README mentions this, but the demo does not implement it.",
   "reproduces": true,
   "flows": {
     "cap-broken-anr-dialog": {
@@ -28,16 +28,19 @@
           "waitMs": 1500
         },
         {
-          "shell": "input keyevent KEYCODE_DPAD_DOWN"
+          "shell": "input keyevent --async KEYCODE_DPAD_DOWN"
         },
         {
-          "waitMs": 9000
+          "shell": "sh -c 'for i in $(seq 1 60); do dumpsys window | grep -q Application.Not.Responding && break; sleep 0.2; done'"
+        },
+        {
+          "waitMs": 2500
         }
       ]
     },
     "cap-broken-read-exit-info": {
       "variant": "broken",
-      "description": "Trigger the same ANR, choose Close app on the system dialog (CHECK the button label on the Android 17 emulator image), relaunch, and tap Show last ANR trace. The app shows the ApplicationExitInfo record (reason ANR, timestamp, system description), then the real \"main\" and \"settings-sync\" thread blocks from the system's trace. The full trace is saved to files/last-anr-trace.txt.",
+      "description": "Trigger the same ANR, choose Close app on the system dialog (confirmed on the Android 17 Play image: \"ANR Lab (broken) isn't responding\", buttons \"Close app\" and \"Wait\"), relaunch, and tap Show last ANR trace. The app shows the ApplicationExitInfo record (reason ANR, timestamp, system description), then the real \"main\" thread block; two swipes bring the \"settings-sync\" block into view. The full trace is saved to files/last-anr-trace.txt. Timing: the system dismisses the dialog by itself as soon as the sync releases the lock (15 s after Start sync), so the key is injected with --async (a plain input keyevent blocks until the app answers it) and the flow waits for the dialog window, not a fixed delay, before tapping Close app.",
       "steps": [
         {
           "launch": true
@@ -49,19 +52,13 @@
           "tapText": "Start sync"
         },
         {
-          "waitMs": 500
-        },
-        {
           "tapText": "Open settings"
         },
         {
-          "waitMs": 1500
+          "shell": "input keyevent --async KEYCODE_DPAD_DOWN"
         },
         {
-          "shell": "input keyevent KEYCODE_DPAD_DOWN"
-        },
-        {
-          "waitMs": 9000
+          "shell": "sh -c 'for i in $(seq 1 60); do dumpsys window | grep -q Application.Not.Responding && break; sleep 0.2; done'"
         },
         {
           "tapText": "Close app"
@@ -80,12 +77,24 @@
         },
         {
           "waitMs": 5000
+        },
+        {
+          "shell": "input swipe 540 1800 540 600 800"
+        },
+        {
+          "waitMs": 2500
+        },
+        {
+          "shell": "input swipe 540 1800 540 600 800"
+        },
+        {
+          "waitMs": 3000
         }
       ]
     },
     "cap-fixed-stays-responsive": {
       "variant": "fixed",
-      "description": "Same taps on the fixed flavor. The status reads 'Loading settings…' and the heartbeat keeps counting through the whole sync. The same key event is answered, so no ANR dialog appears. When the sync releases the lock, the status changes to 'Loaded … lines'.",
+      "description": "Same taps on the fixed flavor. The status reads 'Loading settings\u2026' and the heartbeat keeps counting through the whole sync. The same key event is answered, so no ANR dialog appears. When the sync releases the lock, the status changes to 'Loaded \u2026 lines'.",
       "steps": [
         {
           "launch": true
